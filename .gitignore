@@ -1,0 +1,29 @@
+# Python / Django
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+*.log
+
+# Database (داده‌های محلی — با پشتیبان‌گیری منتقل کنید)
+backend/db.sqlite3
+backend/db.sqlite3-journal
+
+# فایل‌های پشتیبان (داده واقعی)
+backend/backups/
+!backend/backups/.gitkeep
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# ادیتور و سیستم
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
