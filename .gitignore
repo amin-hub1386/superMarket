@@ -19,7 +19,14 @@ backend/backups/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+platform/frontend/node_modules/
+platform/frontend/dist/
+platform/frontend/.vite/
 npm-debug.log*
+
+# Platform / Django
+platform/backend/db.sqlite3
+platform/backend/db.sqlite3-journal
 
 # ادیتور و سیستم
 .vscode/
