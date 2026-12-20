@@ -50,12 +50,10 @@ export const api = {
   products: () => request('/products/'),
   createProduct: p => request('/products/', { method: 'POST', body: p }),
   updateProduct: (id, p) => request(`/products/${id}/`, { method: 'PATCH', body: p }),
-  deleteProduct: id => request(`/products/${id}/?confirm=yes`, { method: 'DELETE' }),
   transactions: () => request('/transactions/'),
   createTransaction: (t, confirmDup) =>
     request('/transactions/', { method: 'POST', body: { ...t, confirmDup: !!confirmDup } }),
   deleteTransaction: id => request(`/transactions/${id}/?confirm=yes`, { method: 'DELETE' }),
-  clearTransactions: () => request('/transactions/clear/?confirm=yes', { method: 'POST' }),
   stats: () => request('/stats/'),
 
   // ---------- حسابداری ----------
@@ -71,7 +69,7 @@ export const api = {
   // ---------- خرید و تأمین ----------
   suppliers: () => request('/suppliers/'),
   createSupplier: s2 => request('/suppliers/', { method: 'POST', body: s2 }),
-  deleteSupplier: id => request(`/suppliers/${id}/`, { method: 'DELETE' }),
+  updateSupplier: (id, s2) => request(`/suppliers/${id}/`, { method: 'PATCH', body: s2 }),
   purchases: () => request('/purchases/'),
   createPurchase: p => request('/purchases/', { method: 'POST', body: p }),
   deletePurchase: id => request(`/purchases/${id}/`, { method: 'DELETE' }),
@@ -83,7 +81,7 @@ export const api = {
   // ---------- کارکنان و داشبورد ----------
   employees: () => request('/employees/'),
   createEmployee: e => request('/employees/', { method: 'POST', body: e }),
-  deleteEmployee: id => request(`/employees/${id}/`, { method: 'DELETE' }),
+  updateEmployee: (id, e) => request(`/employees/${id}/`, { method: 'PATCH', body: e }),
   salaries: () => request('/salaries/'),
   createSalary: s2 => request('/salaries/', { method: 'POST', body: s2 }),
   dashboard: () => request('/dashboard/'),

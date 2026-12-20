@@ -23,7 +23,6 @@ urlpatterns = [
     path('products/', protected(views.products)),
     path('products/<str:pid>/', protected(views.product_detail)),
     path('transactions/', protected(views.transactions)),
-    path('transactions/clear/', protected(views.transactions_clear)),
     path('transactions/<str:tid>/', protected(views.transaction_detail)),
     path('stats/', protected(views.stats)),
 

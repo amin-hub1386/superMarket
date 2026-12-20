@@ -34,7 +34,7 @@ def dashboard(request):
             d['expense'] += t.amount
     daily = sorted(daily.values(), key=lambda d: d['date'], reverse=True)[:30]
 
-    products = list(Product.objects.all())
+    products = list(Product.objects.filter(active=True))
     low_stock = [
         {'id': str(p.id), 'name': p.name, 'stock': p.stock,
          'minStock': p.min_stock, 'unit': p.unit}

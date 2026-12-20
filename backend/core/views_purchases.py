@@ -7,7 +7,7 @@ from .models import (
     Waste, StockCount,
 )
 from .audit import audit
-from .views import is_valid_jalali
+from .views import is_valid_jalali, qty_value
 
 
 def ok(data):
@@ -48,15 +48,32 @@ def suppliers(request):
     return ok(s.to_dict())
 
 
-@require_http_methods(['DELETE'])
+@require_http_methods(['PATCH', 'DELETE'])
 @csrf_exempt
 def supplier_detail(request, sid):
     s = _get(Supplier, sid)
     if not s:
         return err('تأمین‌کننده یافت نشد', 404)
-    s.delete()
-    audit('delete', 'supplier', sid, s.name)
-    return ok(True)
+    before = s.to_dict()
+    if request.method == 'DELETE':
+        # حذف فیزیکی ممنوع — فقط آرشیو
+        if s.active:
+            s.active = False
+            s.save()
+            audit('update', 'supplier', sid, f'آرشیو {s.name}', before=before, after=s.to_dict())
+        return ok(s.to_dict())
+    d = body(request)
+    if 'active' in d:
+        s.active = bool(d.get('active'))
+    if 'name' in d and str(d.get('name')).strip():
+        s.name = str(d.get('name')).strip()
+    if 'phone' in d:
+        s.phone = str(d.get('phone') or '').strip()
+    if 'note' in d:
+        s.note = str(d.get('note') or '')
+    s.save()
+    audit('update', 'supplier', sid, f'ویرایش {s.name}', before=before, after=s.to_dict())
+    return ok(s.to_dict())
 
 
 # ================= فاکتور خرید =================
@@ -82,20 +99,23 @@ def purchases(request):
         p = _get(Product, it.get('productId'))
         if not p:
             return err('محصول حذف شده است')
-        qty = int(it.get('qty') or 0)
-        if qty < 1:
+        if not p.active:
+            return err(f'«{p.name}» آرشیو شده است')
+        qty = qty_value(it.get('qty') or 0)
+        if qty <= 0:
             return err('تعداد نامعتبر است')
         price = int(it.get('unitPrice') or 0)
         if price < 0:
             return err('قیمت خرید نامعتبر است')
         lines.append((p, qty, price))
         total += qty * price
+    total = int(round(total))
 
     inv = PurchaseInvoice.objects.create(
         supplier=supplier, date=date, total=total,
         note=str(d.get('note') or ''))
     for p, qty, price in lines:
-        p.stock += qty          # ورود کالا به انبار
+        p.stock = round(p.stock + qty, 3)   # ورود کالا به انبار
         if price > 0:
             p.buy_price = price  # به‌روزرسانی قیمت خرید
         p.save()
@@ -121,7 +141,7 @@ def purchase_detail(request, iid):
     # برگشت موجودی (تا سقف موجودی فعلی)
     for item in inv.items.all():
         if item.product:
-            item.product.stock = max(0, item.product.stock - item.qty)
+            item.product.stock = max(0, round(item.product.stock - item.qty, 3))
             item.product.save()
     inv.delete()
     audit('delete', 'purchase', iid)
@@ -142,12 +162,12 @@ def wastes(request):
     p = _get(Product, d.get('productId'))
     if not p:
         return err('محصول یافت نشد')
-    qty = int(d.get('qty') or 0)
-    if qty < 1:
+    qty = qty_value(d.get('qty') or 0)
+    if qty <= 0:
         return err('تعداد نامعتبر است')
-    if qty > p.stock:
+    if qty > p.stock + 1e-9:
         return err(f'موجودی {p.name} کافی نیست ({p.stock} {p.unit})')
-    p.stock -= qty
+    p.stock = round(p.stock - qty, 3)
     p.save()
     w = Waste.objects.create(
         product=p, name=p.name, qty=qty,
@@ -177,11 +197,11 @@ def stockcounts(request):
         p = _get(Product, r.get('productId'))
         if not p:
             return err('محصول حذف شده است')
-        counted = int(r.get('counted') or 0)
+        counted = qty_value(r.get('counted') or 0)
         if counted < 0:
             return err('تعداد شمارش نامعتبر است')
-        diff = counted - p.stock
-        if diff == 0:
+        diff = round(counted - p.stock, 3)
+        if abs(diff) < 1e-9:
             continue
         c = StockCount.objects.create(
             product=p, name=p.name, system_qty=p.stock,

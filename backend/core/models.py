@@ -8,11 +8,12 @@ class Product(models.Model):
     name = models.CharField(max_length=200, unique=True)
     buy_price = models.PositiveIntegerField(default=0)
     sell_price = models.PositiveIntegerField(default=0)
-    stock = models.IntegerField(default=0)
+    stock = models.FloatField(default=0)
     unit = models.CharField(max_length=30, default='عدد')
     min_stock = models.IntegerField(default=0)
     expiry = models.CharField(max_length=12, blank=True, default='')  # jalali: 1403-09-15
     barcode = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    active = models.BooleanField(default=True)  # آرشیو به‌جای حذف فیزیکی
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -29,6 +30,7 @@ class Product(models.Model):
             'minStock': self.min_stock,
             'expiry': self.expiry,
             'barcode': self.barcode,
+            'active': self.active,
             'created': int(self.created_at.timestamp() * 1000) if self.created_at else None,
         }
 
@@ -74,7 +76,7 @@ class TransactionItem(models.Model):
     transaction = models.ForeignKey(Transaction, related_name='items', on_delete=models.CASCADE)
     product = models.ForeignKey(Product, null=True, blank=True, on_delete=models.SET_NULL)
     name = models.CharField(max_length=200)
-    qty = models.PositiveIntegerField(default=1)
+    qty = models.FloatField(default=1)
     sell_price = models.PositiveIntegerField(default=0)
     buy_price = models.PositiveIntegerField(default=0)
     unit = models.CharField(max_length=30, default='عدد')
@@ -160,6 +162,7 @@ class Supplier(models.Model):
     name = models.CharField(max_length=100)
     phone = models.CharField(max_length=30, blank=True, default='')
     note = models.CharField(max_length=300, blank=True, default='')
+    active = models.BooleanField(default=True)  # آرشیو به‌جای حذف فیزیکی
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -171,6 +174,7 @@ class Supplier(models.Model):
             'name': self.name,
             'phone': self.phone,
             'note': self.note,
+            'active': self.active,
         }
 
 
@@ -202,7 +206,7 @@ class PurchaseItem(models.Model):
     invoice = models.ForeignKey(PurchaseInvoice, related_name='items', on_delete=models.CASCADE)
     product = models.ForeignKey(Product, null=True, blank=True, on_delete=models.SET_NULL)
     name = models.CharField(max_length=200)
-    qty = models.PositiveIntegerField(default=1)
+    qty = models.FloatField(default=1)
     unit_price = models.PositiveIntegerField(default=0)
     unit = models.CharField(max_length=30, default='عدد')
 
@@ -221,7 +225,7 @@ class Waste(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     product = models.ForeignKey(Product, null=True, blank=True, on_delete=models.SET_NULL)
     name = models.CharField(max_length=200)
-    qty = models.PositiveIntegerField(default=0)
+    qty = models.FloatField(default=0)
     unit_cost = models.PositiveIntegerField(default=0)
     reason = models.CharField(max_length=300, blank=True, default='')
     date = models.CharField(max_length=12)
@@ -237,7 +241,7 @@ class Waste(models.Model):
             'name': self.name,
             'qty': self.qty,
             'unitCost': self.unit_cost,
-            'totalCost': self.qty * self.unit_cost,
+            'totalCost': int(round(self.qty * self.unit_cost)),
             'reason': self.reason,
             'date': self.date,
         }
@@ -248,9 +252,9 @@ class StockCount(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     product = models.ForeignKey(Product, on_delete=models.CASCADE)
     name = models.CharField(max_length=200)
-    system_qty = models.IntegerField(default=0)
-    counted_qty = models.IntegerField(default=0)
-    diff = models.IntegerField(default=0)
+    system_qty = models.FloatField(default=0)
+    counted_qty = models.FloatField(default=0)
+    diff = models.FloatField(default=0)
     date = models.CharField(max_length=12)
     created_at = models.DateTimeField(auto_now_add=True)
 

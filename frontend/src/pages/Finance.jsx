@@ -1,27 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, ApiError } from '../api.js';
+import { api } from '../api.js';
 import JalaliDatePicker from '../components/JalaliDatePicker.jsx';
 import { toast } from '../components/Toast.jsx';
 import {
-  JMONTHS, JWDAYS_SHORT, JWDAYS_LONG, g2j, jToStr, todayJ,
-  formatJDate, faNum, faNumNoSep, money, normalizeDigits,
+  JWDAYS_SHORT, g2j, jToStr, todayJ, formatJDate,
+  faNum, faNumNoSep, faQty, money, normalizeDigits,
 } from '../utils/jalali.js';
 
 export default function Finance() {
   const [loading, setLoading] = useState(true);
   const [txs, setTxs] = useState([]);
-  const [products, setProducts] = useState([]);
   const [stats, setStats] = useState(null);
   const [accounts, setAccounts] = useState([]);
   const [parties, setParties] = useState([]);
 
-  const [today] = useState(todayJ());
   const [currentDate, setCurrentDate] = useState(todayJ());
-  const [mode, setMode] = useState('sale');
-  const [cart, setCart] = useState([]);
-  const [cartPid, setCartPid] = useState('');
-  const [cartQty, setCartQty] = useState(1);
-  const [payMethod, setPayMethod] = useState('فروش نقدی');
   const [expAmount, setExpAmount] = useState('');
   const [expCat, setExpCat] = useState('خرید کالا');
   const [txNote, setTxNote] = useState('');
@@ -38,98 +31,44 @@ export default function Finance() {
 
   async function refresh() {
     try {
-      const [t, p, s, a, pa] = await Promise.all([
-        api.transactions(), api.products(), api.stats(),
-        api.accounts(), api.parties(),
+      const [t, s, a, pa] = await Promise.all([
+        api.transactions(), api.stats(), api.accounts(), api.parties(),
       ]);
-      setTxs(t); setProducts(p); setStats(s);
-      setAccounts(a); setParties(pa);
+      setTxs(t); setStats(s); setAccounts(a); setParties(pa);
     } catch (e) { toast(e.message); }
   }
 
   useEffect(() => { refresh().then(() => setLoading(false)); }, []);
 
-  /* ---------- today label ---------- */
-  const todayLabel = useMemo(() => {
-    const d = new Date();
-    const wd = JWDAYS_LONG[(d.getDay() + 1) % 7];
-    return `${wd}، ${faNumNoSep(today[2])} ${JMONTHS[today[1] - 1]} ${faNumNoSep(today[0])}`;
-  }, [today]);
-
-  /* ---------- cart ---------- */
-  function addToCart() {
-    if (!cartPid) { toast('محصول را انتخاب کنید'); return; }
-    const p = products.find(x => x.id === cartPid);
-    if (!p) return;
-    const qty = Math.max(1, Number(normalizeDigits(cartQty)) || 1);
-    if (p.stock < qty) { toast(`موجودی کافی نیست (${faNumNoSep(p.stock)} ${p.unit})`); return; }
-    setCart(prev => {
-      const ex = prev.find(c => c.productId === cartPid);
-      if (ex) {
-        if (ex.qty + qty > p.stock) { toast('مجموع تعداد بیشتر از موجودی است'); return prev; }
-        return prev.map(c => c.productId === cartPid ? { ...c, qty: c.qty + qty } : c);
-      }
-      return [...prev, { productId: cartPid, qty }];
-    });
-    setCartQty(1); setCartPid('');
-  }
-
-  function setQty(idx, q) {
-    const c = cart[idx];
-    const p = products.find(x => x.id === c.productId);
-    if (!p) return;
-    const nq = Math.max(1, Number(normalizeDigits(q)) || 1);
-    if (nq > p.stock) { toast('موجودی کافی نیست'); return; }
-    setCart(prev => prev.map((x, i) => i === idx ? { ...x, qty: nq } : x));
-  }
-
-  const cartTotal = cart.reduce((s, c) => {
-    const p = products.find(x => x.id === c.productId);
-    return s + (p ? p.sellPrice * c.qty : 0);
-  }, 0);
-  const cartCost = cart.reduce((s, c) => {
-    const p = products.find(x => x.id === c.productId);
-    return s + (p ? p.buyPrice * c.qty : 0);
-  }, 0);
-  const cartProfit = cartTotal - cartCost;
-
-  /* ---------- submit ---------- */
-  async function submit() {
-    const date = jToStr(...currentDate)
-    const mkPayload = () => {
-      if (mode === 'sale') {
-        return { type: 'income', date, category: payMethod, note: txNote.trim(),
-                 accountId: accId || null, partyId: partyId || null, items: cart }
-      }
-      const amount = Number(normalizeDigits(expAmount).replace(/[^\d]/g, ''))
-      return { type: 'expense', date, category: expCat, note: txNote.trim(), amount,
-               accountId: accId || null, partyId: partyId || null }
-    }
+  /* ---------- ثبت هزینه ---------- */
+  async function submitExpense() {
+    const date = jToStr(...currentDate);
+    const amount = Number(normalizeDigits(expAmount).replace(/[^\d]/g, ''));
+    if (!amount || amount <= 0) { toast('مبلغ معتبر وارد کنید'); return; }
+    const payload = {
+      type: 'expense', date, category: expCat, note: txNote.trim(), amount,
+      accountId: accId || null, partyId: partyId || null,
+    };
     try {
-      if (mode === 'sale' && cart.length === 0) { toast('سبد خالی است'); return }
-      if (mode === 'expense') {
-        const amount = Number(normalizeDigits(expAmount).replace(/[^\d]/g, ''))
-        if (!amount || amount <= 0) { toast('مبلغ معتبر وارد کنید'); return }
-      }
-      let confirmDup = false
+      let confirmDup = false;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          await api.createTransaction(mkPayload(), confirmDup)
-          break
+          await api.createTransaction(payload, confirmDup);
+          break;
         } catch (e) {
-          if (e instanceof ApiError && e.message.includes('تکراری') && !confirmDup) {
-            if (confirm('⚠️ این تراکنش ظاهراً تکراری است (مشابه‌اش همین الان ثبت شده).\nمطمئنید دوباره ثبت می‌کنید؟')) {
-              confirmDup = true
-              continue
+          if (e.message && e.message.includes('تکراری') && !confirmDup) {
+            if (confirm('⚠️ این هزینه ظاهراً تکراری است (مشابه همین امروز ثبت شده).\nمطمئنید دوباره ثبت می‌کنید؟')) {
+              confirmDup = true;
+              continue;
             }
           }
-          throw e
+          throw e;
         }
       }
-      if (mode === 'sale') { setCart([]); setTxNote(''); setPartyId(''); toast(`✅ فروش ثبت شد (سود: ${money(cartProfit)})`) }
-      else { setExpAmount(''); setTxNote(''); toast('✅ هزینه ثبت شد') }
-      await refresh()
-    } catch (e) { toast(e.message) }
+      setExpAmount(''); setTxNote('');
+      toast('✅ هزینه ثبت شد');
+      await refresh();
+    } catch (e) { toast(e.message); }
   }
 
   async function delTx(id) {
@@ -137,16 +76,6 @@ export default function Finance() {
       await api.deleteTransaction(id);
       await refresh();
       toast('🗑 تراکنش حذف شد و به انبار برگشت');
-    } catch (e) { toast(e.message); }
-  }
-
-  async function clearAll() {
-    if (txs.length === 0) { toast('لیست خالی است'); return; }
-    if (!confirm('همه تراکنش‌ها حذف شوند؟\nتوجه: موجودی انبار بازنمی‌گردد.')) return;
-    try {
-      await api.clearTransactions();
-      await refresh();
-      toast('همه تراکنش‌ها پاک شد');
     } catch (e) { toast(e.message); }
   }
 
@@ -199,12 +128,12 @@ export default function Finance() {
         `${y}/${m}/${d}`, t.type === 'income' ? 'فروش' : 'هزینه',
         t.category || '', t.note || '', t.amount, t.cost || 0,
         t.type === 'income' ? (t.profit || 0) : 0,
-        (t.items || []).map(i => `${i.name}×${i.qty}`).join(' + '),
+        (t.items || []).map(i => `${i.name}×${faNumNoSep(i.qty)}`).join(' + '),
       ]);
     });
     const csv = '\uFEFF' + rows.map(r => r.map(c => {
       const s = String(c);
-      return /[,"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     }).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -222,10 +151,9 @@ export default function Finance() {
     <main className="page active">
       <header>
         <div>
-          <h1>🛒 مدیریت مالی سوپرمارکت</h1>
-          <p>فروش، هزینه، سود و انبار در یک نگاه</p>
+          <h1>💰 مدیریت مالی</h1>
+          <p>هزینه‌ها، صندوق‌ها، طرف‌حساب‌ها و گزارش تراکنش‌ها</p>
         </div>
-        <div className="today">{todayLabel}</div>
       </header>
 
       <section className="stats">
@@ -241,126 +169,43 @@ export default function Finance() {
 
       <div className="row">
         <section className="panel">
-          <h2>ثبت تراکنش</h2>
-          <div className="mode-toggle">
-            <button type="button" className={mode === 'sale' ? 'active-sale' : ''} onClick={() => setMode('sale')}>🛒 فروش</button>
-            <button type="button" className={mode === 'expense' ? 'active-exp' : ''} onClick={() => setMode('expense')}>💸 هزینه</button>
+          <h2>💸 ثبت هزینه</h2>
+          <div className="field">
+            <label>مبلغ (تومان)</label>
+            <input inputMode="numeric" value={expAmount} placeholder="مثلاً ۲۵۰,۰۰۰"
+              onChange={e => {
+                const raw = normalizeDigits(e.target.value).replace(/[^\d]/g, '');
+                setExpAmount(raw ? Number(raw).toLocaleString('en-US') : '');
+              }} />
+          </div>
+          <div className="field">
+            <label>دسته‌بندی</label>
+            <select value={expCat} onChange={e => setExpCat(e.target.value)}>
+              <option>خرید کالا</option><option>حقوق کارکنان</option>
+              <option>اجاره</option><option>آب، برق و گاز</option>
+              <option>هزینه حمل</option><option>سایر هزینه</option>
+            </select>
           </div>
 
-          {mode === 'sale' && (
-            <div>
-              <div className="cart-add-row">
-                <select value={cartPid} onChange={e => setCartPid(e.target.value)}>
-                  <option value="">— انتخاب محصول —</option>
-                  {products.map(p => (
-                    <option key={p.id} value={p.id} disabled={p.stock <= 0}>
-                      {p.name} — {faNum(p.sellPrice)} ت — موجودی: {p.stock > 0 ? `${faNumNoSep(p.stock)} ${p.unit}` : 'ناموجود'}
-                    </option>
-                  ))}
-                </select>
-                <input type="number" min="1" value={cartQty} onChange={e => setCartQty(e.target.value)} placeholder="تعداد" />
-                <button type="button" onClick={addToCart}>➕</button>
-              </div>
+          <div className="field">
+            <label>پرداخت از صندوق / حساب</label>
+            <select value={accId} onChange={e => setAccId(e.target.value)}>
+              <option value="">— بدون حساب —</option>
+              {accounts.map(a => (
+                <option key={a.id} value={a.id}>{a.name} ({a.type === 'cash' ? 'نقدی' : 'بانکی'})</option>
+              ))}
+            </select>
+          </div>
 
-              <table className="cart-table">
-                <thead><tr><th>محصول</th><th>تعداد</th><th>قیمت</th><th>جمع</th><th></th></tr></thead>
-                <tbody>
-                  {cart.length === 0
-                    ? <tr><td colSpan="5" className="cart-empty">سبد خالی است</td></tr>
-                    : cart.map((c, idx) => {
-                      const p = products.find(x => x.id === c.productId);
-                      if (!p) return null;
-                      return (
-                        <tr key={c.productId}>
-                          <td>{p.name}</td>
-                          <td><input type="number" min="1" value={c.qty} style={{ width: 60, padding: '4px 6px', fontSize: 12 }}
-                            onChange={e => setQty(idx, e.target.value)} /></td>
-                          <td className="amount">{faNum(p.sellPrice)}</td>
-                          <td className="amount">{faNum(p.sellPrice * c.qty)}</td>
-                          <td><button className="del" onClick={() => setCart(prev => prev.filter((_, i) => i !== idx))}>✕</button></td>
-                        </tr>
-                      );
-                    })}
-                </tbody>
-              </table>
-
-              <div className="cart-totals">
-                <span>جمع: <b>{money(cartTotal)}</b></span>
-                <span>هزینه کالا: <b>{money(cartCost)}</b></span>
-                <span>سود: <b style={{ color: cartProfit >= 0 ? 'var(--green)' : 'var(--red)' }}>{money(cartProfit)}</b></span>
-              </div>
-
-              <div className="field">
-                <label>روش پرداخت</label>
-                <select value={payMethod} onChange={e => setPayMethod(e.target.value)}>
-                  <option value="فروش نقدی">نقدی</option>
-                  <option value="فروش کارتی">کارتی</option>
-                  <option value="فروش آنلاین">آنلاین</option>
-                </select>
-              </div>
-
-              <div className="field">
-                <label>صندوق / حساب</label>
-                <select value={accId} onChange={e => setAccId(e.target.value)}>
-                  <option value="">— بدون حساب —</option>
-                  {accounts.map(a => (
-                    <option key={a.id} value={a.id}>{a.name} ({a.type === 'cash' ? 'نقدی' : 'بانکی'})</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="field">
-                <label>طرف حساب (بدهکار / نسیه)</label>
-                <select value={partyId} onChange={e => setPartyId(e.target.value)}>
-                  <option value="">— نقدی / بدون طرف حساب —</option>
-                  {parties.map(pa => (
-                    <option key={pa.id} value={pa.id}>{pa.name}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          )}
-
-          {mode === 'expense' && (
-            <div>
-              <div className="field">
-                <label>مبلغ (تومان)</label>
-                <input inputMode="numeric" value={expAmount} placeholder="مثلاً ۲۵۰,۰۰۰"
-                  onChange={e => {
-                    const raw = normalizeDigits(e.target.value).replace(/[^\d]/g, '');
-                    setExpAmount(raw ? Number(raw).toLocaleString('en-US') : '');
-                  }} />
-              </div>
-              <div className="field">
-                <label>دسته‌بندی</label>
-                <select value={expCat} onChange={e => setExpCat(e.target.value)}>
-                  <option>خرید کالا</option><option>حقوق کارکنان</option>
-                  <option>اجاره</option><option>آب، برق و گاز</option>
-                  <option>هزینه حمل</option><option>سایر هزینه</option>
-                </select>
-              </div>
-
-              <div className="field">
-                <label>پرداخت از صندوق / حساب</label>
-                <select value={accId} onChange={e => setAccId(e.target.value)}>
-                  <option value="">— بدون حساب —</option>
-                  {accounts.map(a => (
-                    <option key={a.id} value={a.id}>{a.name} ({a.type === 'cash' ? 'نقدی' : 'بانکی'})</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="field">
-                <label>پرداخت به طرف حساب (طلبکار ما)</label>
-                <select value={partyId} onChange={e => setPartyId(e.target.value)}>
-                  <option value="">— بدون طرف حساب —</option>
-                  {parties.map(pa => (
-                    <option key={pa.id} value={pa.id}>{pa.name}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          )}
+          <div className="field">
+            <label>پرداخت به طرف حساب (طلبکار ما)</label>
+            <select value={partyId} onChange={e => setPartyId(e.target.value)}>
+              <option value="">— بدون طرف حساب —</option>
+              {parties.map(pa => (
+                <option key={pa.id} value={pa.id}>{pa.name}</option>
+              ))}
+            </select>
+          </div>
 
           <div className="field">
             <label>تاریخ</label>
@@ -369,12 +214,13 @@ export default function Finance() {
 
           <div className="field">
             <label>توضیحات (اختیاری)</label>
-            <input value={txNote} onChange={e => setTxNote(e.target.value)} placeholder="مثلاً خرید شیر و ماست" autoComplete="off" />
+            <input value={txNote} onChange={e => setTxNote(e.target.value)} placeholder="مثلاً اجاره مغازه" autoComplete="off" />
           </div>
 
-          <button type="button" className={'btn ' + (mode === 'sale' ? 'green' : 'red')} onClick={submit}>
-            {mode === 'sale' ? 'ثبت فروش' : 'ثبت هزینه'}
-          </button>
+          <button type="button" className="btn red" onClick={submitExpense}>ثبت هزینه</button>
+          <p className="note" style={{ marginTop: 8 }}>
+            فروش‌ها از تب «🧾 صندوق فروش» ثبت می‌شوند.
+          </p>
         </section>
 
         <section className="panel">
@@ -412,7 +258,6 @@ export default function Finance() {
           </select>
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder="جستجو..." />
           <button className="csv-btn" onClick={exportCsv}>📥 CSV</button>
-          <button className="danger-btn" onClick={clearAll}>پاک کردن همه</button>
         </div>
 
         <div style={{ overflowX: 'auto' }}>
@@ -431,7 +276,7 @@ export default function Finance() {
                     <td className="note">
                       {t.note || '—'}
                       {t.items && t.items.length > 0 && (
-                        <div className="items-line">{t.items.map(i => `${i.name}×${faNumNoSep(i.qty)}`).join('، ')}</div>
+                        <div className="items-line">{t.items.map(i => `${i.name}×${faQty(i.qty)}`).join('، ')}</div>
                       )}
                     </td>
                     <td className={'amount ' + (isIn ? 'in' : 'ex')}>{isIn ? '+' : '−'} {money(t.amount)}</td>

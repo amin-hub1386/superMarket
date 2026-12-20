@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import JalaliDatePicker from '../components/JalaliDatePicker.jsx';
 import { toast } from '../components/Toast.jsx';
-import { formatJDate, faNum, faNumNoSep, money, normalizeDigits, todayJ, jToStr } from '../utils/jalali.js';
+import { formatJDate, faNum, faNumNoSep, faQty, money, normalizeDigits, toNumber, todayJ, jToStr } from '../utils/jalali.js';
 
 export default function Purchases() {
   const [loading, setLoading] = useState(true);
@@ -38,10 +38,13 @@ export default function Purchases() {
   const setRow = (i, k, v) => setRows(prev =>
     prev.map((r, idx) => idx === i ? { ...r, [k]: v } : r));
 
+  const activeSuppliers = suppliers.filter(s => s.active !== false);
+  const activeProducts = products.filter(p => p.active !== false);
+
   const rowTotal = r => {
-    const q = Math.max(0, Number(normalizeDigits(r.qty)) || 0);
+    const q = Math.max(0, toNumber(r.qty));
     const p = Math.max(0, Number(normalizeDigits(r.unitPrice)) || 0);
-    return q * p;
+    return Math.round(q * p);
   };
   const total = rows.reduce((s, r) => s + rowTotal(r), 0);
 
@@ -50,7 +53,7 @@ export default function Purchases() {
       .filter(r => r.productId)
       .map(r => ({
         productId: r.productId,
-        qty: Math.max(1, Number(normalizeDigits(r.qty)) || 1),
+        qty: Math.max(0.001, Math.round(toNumber(r.qty) * 1000) / 1000),
         unitPrice: Math.max(0, Number(normalizeDigits(r.unitPrice)) || 0),
       }));
     if (items.length === 0) { toast('حداقل یک کالا انتخاب کنید'); return; }
@@ -93,7 +96,7 @@ export default function Purchases() {
             <label>تأمین‌کننده</label>
             <select value={supId} onChange={e => setSupId(e.target.value)}>
               <option value="">— بدون تأمین‌کننده —</option>
-              {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+              {activeSuppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </div>
           <div className="field">
@@ -108,9 +111,9 @@ export default function Purchases() {
                 <tr key={i}>
                   <td><select value={r.productId} onChange={e => setRow(i, 'productId', e.target.value)} style={{ minWidth: 130 }}>
                     <option value="">— انتخاب —</option>
-                    {products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    {activeProducts.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select></td>
-                  <td><input type="number" min="1" value={r.qty} onChange={e => setRow(i, 'qty', e.target.value)} style={{ width: 60 }} /></td>
+                  <td><input type="number" inputMode="decimal" min="0.001" step="0.001" value={r.qty} onChange={e => setRow(i, 'qty', e.target.value)} style={{ width: 70 }} /></td>
                   <td><input type="number" min="0" value={r.unitPrice} onChange={e => setRow(i, 'unitPrice', e.target.value)} style={{ width: 90 }} /></td>
                   <td className="amount">{faNum(rowTotal(r))}</td>
                   <td><button className="del" onClick={() => setRows(prev => prev.length > 1 ? prev.filter((_, idx) => idx !== i) : prev)}>✕</button></td>
@@ -144,13 +147,28 @@ export default function Purchases() {
           <table className="data">
             <thead><tr><th>نام</th><th>تلفن</th><th></th></tr></thead>
             <tbody>
-              {suppliers.map(s2 => (
-                <tr key={s2.id}>
-                  <td>{s2.name}</td>
-                  <td className="note">{s2.phone || '—'}</td>
-                  <td><button className="del" onClick={() => { if (confirm(`«${s2.name}» حذف شود؟`)) api.deleteSupplier(s2.id).then(refresh).then(() => toast('🗑 حذف شد')).catch(e => toast(e.message)); }}>✕</button></td>
-                </tr>
-              ))}
+              {suppliers.map(s2 => {
+                const archived = s2.active === false;
+                return (
+                  <tr key={s2.id} style={archived ? { opacity: .55 } : undefined}>
+                    <td>{s2.name} {archived && <span className="badge ex">آرشیو</span>}</td>
+                    <td className="note">{s2.phone || '—'}</td>
+                    <td>
+                      {archived
+                        ? <button className="csv-btn" style={{ padding: '3px 8px', fontSize: 11 }}
+                            onClick={async () => {
+                              try { await api.updateSupplier(s2.id, { active: true }); await refresh(); toast('✅ تأمین‌کننده فعال شد'); }
+                              catch (e) { toast(e.message); }
+                            }}>بازگردانی</button>
+                        : <button className="del" title="آرشیو" onClick={async () => {
+                            if (!confirm(`«${s2.name}» آرشیو شود؟ سابقه فاکتورها حفظ می‌شود.`)) return;
+                            try { await api.updateSupplier(s2.id, { active: false }); await refresh(); toast('🗄 آرشیو شد'); }
+                            catch (e) { toast(e.message); }
+                          }}>🗄</button>}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           {suppliers.length === 0 && <div className="empty">هنوز تأمین‌کننده‌ای ثبت نشده است.</div>}
@@ -167,7 +185,7 @@ export default function Purchases() {
                 <tr key={i.id}>
                   <td style={{ whiteSpace: 'nowrap' }}>{formatJDate(i.date)}</td>
                   <td>{i.supplierName || '—'}</td>
-                  <td className="note">{i.items.map(x => `${x.name}×${faNumNoSep(x.qty)}`).join('، ')}</td>
+                  <td className="note">{i.items.map(x => `${x.name}×${faQty(x.qty)}`).join('، ')}</td>
                   <td className="amount ex">{money(i.total)}</td>
                   <td><button className="del" title="حذف" onClick={() => delInvoice(i.id)}>✕</button></td>
                 </tr>

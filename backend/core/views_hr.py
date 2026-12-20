@@ -45,15 +45,32 @@ def employees(request):
     return ok(e.to_dict())
 
 
-@require_http_methods(['DELETE'])
+@require_http_methods(['PATCH', 'DELETE'])
 @csrf_exempt
 def employee_detail(request, eid):
     e = _get(eid)
     if not e:
         return err('کارمند یافت نشد', 404)
-    e.delete()
-    audit('delete', 'employee', eid, e.name)
-    return ok(True)
+    before = e.to_dict()
+    if request.method == 'DELETE':
+        # حذف فیزیکی ممنوع — فقط غیرفعال‌سازی تا سابقه حقوق حفظ شود
+        if e.active:
+            e.active = False
+            e.save()
+            audit('update', 'employee', eid, f'غیرفعال‌سازی {e.name}', before=before, after=e.to_dict())
+        return ok(e.to_dict())
+    d = body(request)
+    if 'active' in d:
+        e.active = bool(d.get('active'))
+    if 'name' in d and str(d.get('name')).strip():
+        e.name = str(d.get('name')).strip()
+    if 'role' in d:
+        e.role = str(d.get('role') or '')
+    if 'monthlySalary' in d:
+        e.monthly_salary = max(0, int(d.get('monthlySalary') or 0))
+    e.save()
+    audit('update', 'employee', eid, f'ویرایش {e.name}', before=before, after=e.to_dict())
+    return ok(e.to_dict())
 
 
 @require_http_methods(['GET', 'POST'])
@@ -65,6 +82,8 @@ def salaries(request):
     e = _get(d.get('employeeId'))
     if not e:
         return err('کارمند یافت نشد')
+    if not e.active:
+        return err('این کارمند غیرفعال شده است')
     date = str(d.get('date') or '')
     if not is_valid_jalali(date):
         return err('تاریخ نامعتبر است')

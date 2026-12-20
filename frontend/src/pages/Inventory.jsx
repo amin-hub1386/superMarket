@@ -4,7 +4,7 @@ import JalaliDatePicker from '../components/JalaliDatePicker.jsx';
 import { toast } from '../components/Toast.jsx';
 import {
   daysUntil, parseJalaliInput, formatJInput,
-  faNum, faNumNoSep, money, normalizeDigits, todayJ, jToStr,
+  faNum, faNumNoSep, faQty, money, normalizeDigits, toNumber, todayJ, jToStr,
 } from '../utils/jalali.js';
 
 const UNITS = ['عدد', 'کیلو', 'بسته', 'کارتن', 'بطری'];
@@ -12,6 +12,7 @@ const UNITS = ['عدد', 'کیلو', 'بسته', 'کارتن', 'بطری'];
 export default function Inventory() {
   const [loading, setLoading] = useState(true);
   const [products, setProducts] = useState([]);
+  const [showArchived, setShowArchived] = useState(false);
 
   // form state
   const [name, setName] = useState('');
@@ -47,17 +48,17 @@ export default function Inventory() {
     e.preventDefault();
     const b = Number(normalizeDigits(buy));
     const s = Number(normalizeDigits(sell));
-    const st = Number(normalizeDigits(stock));
+    const st = toNumber(stock);
     const mn = Math.max(0, Number(normalizeDigits(minStock)) || 0);
     const parsed = expiry.trim() ? parseJalaliInput(expiry) : '';
     if (!name.trim()) { toast('نام محصول را وارد کنید'); return; }
     if (!b || b <= 0) { toast('قیمت خرید معتبر وارد کنید'); return; }
     if (!s || s <= 0) { toast('قیمت فروش معتبر وارد کنید'); return; }
-    if (isNaN(st) || st < 0) { toast('موجودی معتبر وارد کنید'); return; }
+    if (!Number.isFinite(st) || st < 0) { toast('موجودی معتبر وارد کنید'); return; }
     if (expiry.trim() && parsed === null) { toast('تاریخ انقضا نامعتبر (مثال: ۱۴۰۳/۰۹/۱۵)'); return; }
     try {
       await api.createProduct({
-        name: name.trim(), buyPrice: b, sellPrice: s, stock: st,
+        name: name.trim(), buyPrice: b, sellPrice: s, stock: Math.round(st * 1000) / 1000,
         unit, minStock: mn, expiry: parsed || '',
         barcode: normalizeDigits(barcode).trim(),
       });
@@ -71,7 +72,8 @@ export default function Inventory() {
   function scanCode(e) {
     const code = normalizeDigits(scan.trim());
     if (!code) return;
-    const p = products.find(x2 => normalizeDigits(x2.barcode || '') === code || x2.name === scan.trim());
+    const p = products.find(x2 => x2.active !== false &&
+      (normalizeDigits(x2.barcode || '') === code || x2.name === scan.trim()));
     if (p) {
       setWastePid(p.id);
       e.target.blur();
@@ -87,7 +89,7 @@ export default function Inventory() {
     if (!wastePid) { toast('محصول را انتخاب کنید'); return; }
     try {
       const w = await api.createWaste({
-        productId: wastePid, qty: Number(normalizeDigits(wasteQty)) || 0,
+        productId: wastePid, qty: Math.round(toNumber(wasteQty) * 1000) / 1000,
         reason: wasteReason.trim(), date: jToStr(...wasteDate),
       });
       setWasteQty('1'); setWasteReason('');
@@ -100,7 +102,7 @@ export default function Inventory() {
   async function applyCount() {
     const rows = Object.entries(countRows)
       .filter(([, v]) => v !== '' && v !== null)
-      .map(([pid, v]) => ({ productId: pid, counted: Math.max(0, Number(normalizeDigits(v)) || 0) }));
+      .map(([pid, v]) => ({ productId: pid, counted: Math.max(0, Math.round(toNumber(v) * 1000) / 1000) }));
     if (rows.length === 0) { toast('تعداد شمارش‌شده هیچ کالایی را وارد نکرده‌اید'); return; }
     if (!confirm(`${rows.length} ردیف اعمال شود؟ موجودی با اعداد شمارش جایگزین می‌شود.`)) return;
     try {
@@ -119,19 +121,29 @@ export default function Inventory() {
     } catch (e) { toast(e.message); }
   }
 
-  async function delProduct(p) {
-    if (!confirm(`محصول «${p.name}» حذف شود؟`)) return;
+  async function archiveProduct(p) {
+    if (!confirm(`محصول «${p.name}» آرشیو شود؟\n(از فروش و لیست فعال حذف می‌شود اما سابقه‌اش حفظ می‌ماند)`)) return;
     try {
-      await api.deleteProduct(p.id);
+      await api.updateProduct(p.id, { active: false });
       await refresh();
-      toast('🗑 محصول حذف شد');
+      toast('🗄 محصول آرشیو شد');
     } catch (e) { toast(e.message); }
   }
 
-  /* ---------- stats ---------- */
-  const inventoryValue = products.reduce((s, p) => s + p.buyPrice * p.stock, 0);
-  const lowCount = products.filter(p => p.minStock > 0 && p.stock <= p.minStock).length;
-  const expCount = products.filter(p => {
+  async function restoreProduct(p) {
+    try {
+      await api.updateProduct(p.id, { active: true });
+      await refresh();
+      toast('✅ محصول به لیست فعال برگشت');
+    } catch (e) { toast(e.message); }
+  }
+
+  /* ---------- stats (فقط کالاهای فعال) ---------- */
+  const activeProducts = products.filter(p => p.active !== false);
+  const visibleProducts = showArchived ? products : activeProducts;
+  const inventoryValue = activeProducts.reduce((s, p) => s + p.buyPrice * p.stock, 0);
+  const lowCount = activeProducts.filter(p => p.minStock > 0 && p.stock <= p.minStock).length;
+  const expCount = activeProducts.filter(p => {
     const d = daysUntil(p.expiry);
     return d !== null && d <= 7;
   }).length;
@@ -149,7 +161,7 @@ export default function Inventory() {
 
       <section className="stats">
         <div className="stat bal"><div className="ico">📦</div><div className="lbl">تعداد محصول</div>
-          <div className="val">{faNumNoSep(products.length)} قلم</div></div>
+          <div className="val">{faNumNoSep(activeProducts.length)} قلم</div></div>
         <div className="stat inc"><div className="ico">💎</div><div className="lbl">ارزش انبار (به قیمت خرید)</div>
           <div className="val">{money(inventoryValue)}</div></div>
         <div className="stat exp"><div className="ico">⚠️</div><div className="lbl">کالاهای کم‌موجود</div>
@@ -206,14 +218,21 @@ export default function Inventory() {
       </section>
 
       <section className="panel">
-        <h2>لیست محصولات <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)' }}>(برای ویرایش، روی هر مقدار کلیک کنید)</span></h2>
+        <h2>لیست محصولات <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)' }}>(برای ویرایش، روی هر مقدار کلیک کنید)</span>
+          <label className="note" style={{ marginRight: 'auto', display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 400 }}>
+            <input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)}
+              style={{ width: 'auto', margin: 0 }} />
+            نمایش آرشیو شده‌ها
+          </label>
+        </h2>
         <div style={{ overflowX: 'auto' }}>
           <table className="data">
             <thead>
               <tr><th>نام محصول</th><th>خرید</th><th>فروش</th><th>واحد</th><th>موجودی</th><th>حداقل</th><th>انقضا</th><th>ارزش</th><th></th></tr>
             </thead>
             <tbody>
-              {products.map(p => {
+              {visibleProducts.map(p => {
+                const archived = p.active === false;
                 const expDays = daysUntil(p.expiry);
                 let expCls = '', expTitle = '';
                 if (p.expiry && expDays !== null) {
@@ -226,20 +245,23 @@ export default function Inventory() {
                 else if (p.minStock > 0 && p.stock <= p.minStock) stockCls = 'stock-warn';
 
                 return (
-                  <tr key={p.id}>
-                    <td><input className="pi pi-name" defaultValue={p.name}
-                      onBlur={e => e.target.value.trim() && e.target.value !== p.name && updateProduct(p, 'name', e.target.value.trim())} /></td>
-                    <td><input className="pi pi-num" type="number" min="0" defaultValue={p.buyPrice} style={{ maxWidth: 90 }}
+                  <tr key={p.id} style={archived ? { opacity: .55 } : undefined}>
+                    <td>
+                      <input className="pi pi-name" defaultValue={p.name} disabled={archived}
+                        onBlur={e => e.target.value.trim() && e.target.value !== p.name && updateProduct(p, 'name', e.target.value.trim())} />
+                      {archived && <span className="badge ex" style={{ marginRight: 4 }}>آرشیو</span>}
+                    </td>
+                    <td><input className="pi pi-num" type="number" min="0" defaultValue={p.buyPrice} disabled={archived} style={{ maxWidth: 90 }}
                       onBlur={e => { const v = Math.max(0, Number(normalizeDigits(e.target.value)) || 0); e.target.value = v; v !== p.buyPrice && updateProduct(p, 'buyPrice', v); }} /></td>
-                    <td><input className="pi pi-num" type="number" min="0" defaultValue={p.sellPrice} style={{ maxWidth: 90 }}
+                    <td><input className="pi pi-num" type="number" min="0" defaultValue={p.sellPrice} disabled={archived} style={{ maxWidth: 90 }}
                       onBlur={e => { const v = Math.max(0, Number(normalizeDigits(e.target.value)) || 0); e.target.value = v; v !== p.sellPrice && updateProduct(p, 'sellPrice', v); }} /></td>
-                    <td><input className="pi pi-unit" list="unitList" defaultValue={p.unit} style={{ maxWidth: 70 }}
+                    <td><input className="pi pi-unit" list="unitList" defaultValue={p.unit} disabled={archived} style={{ maxWidth: 70 }}
                       onBlur={e => e.target.value.trim() && e.target.value !== p.unit && updateProduct(p, 'unit', e.target.value.trim())} /></td>
-                    <td><input className={`pi pi-num ${stockCls}`} type="number" min="0" defaultValue={p.stock} style={{ maxWidth: 80 }} title={stockCls ? 'موجودی کم' : ''}
-                      onBlur={e => { const v = Math.max(0, Number(normalizeDigits(e.target.value)) || 0); e.target.value = v; v !== p.stock && updateProduct(p, 'stock', v); }} /></td>
-                    <td><input className="pi pi-num" type="number" min="0" defaultValue={p.minStock} style={{ maxWidth: 70 }}
+                    <td><input className={`pi pi-num ${stockCls}`} type="number" inputMode="decimal" min="0" step="0.001" defaultValue={p.stock} disabled={archived} style={{ maxWidth: 80 }} title={stockCls ? 'موجودی کم' : ''}
+                      onBlur={e => { const v = Math.max(0, Math.round(toNumber(e.target.value) * 1000) / 1000); e.target.value = v; v !== p.stock && updateProduct(p, 'stock', v); }} /></td>
+                    <td><input className="pi pi-num" type="number" min="0" defaultValue={p.minStock} disabled={archived} style={{ maxWidth: 70 }}
                       onBlur={e => { const v = Math.max(0, Number(normalizeDigits(e.target.value)) || 0); e.target.value = v; v !== p.minStock && updateProduct(p, 'minStock', v); }} /></td>
-                    <td><input className={`pi ${expCls}`} defaultValue={formatJInput(p.expiry)} placeholder="—" style={{ maxWidth: 100 }} title={expTitle}
+                    <td><input className={`pi ${expCls}`} defaultValue={formatJInput(p.expiry)} disabled={archived} placeholder="—" style={{ maxWidth: 100 }} title={expTitle}
                       onBlur={e => {
                         const raw = e.target.value.trim();
                         if (!raw) { e.target.value = ''; p.expiry && updateProduct(p, 'expiry', ''); return; }
@@ -249,14 +271,18 @@ export default function Inventory() {
                         parsed !== p.expiry && updateProduct(p, 'expiry', parsed);
                       }} /></td>
                     <td className="amount">{money(p.buyPrice * p.stock)}</td>
-                    <td><button className="del" title="حذف" onClick={() => delProduct(p)}>✕</button></td>
+                    <td>
+                      {archived
+                        ? <button className="csv-btn" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => restoreProduct(p)}>بازگردانی</button>
+                        : <button className="del" title="آرشیو" onClick={() => archiveProduct(p)}>🗄</button>}
+                    </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
-        {products.length === 0 && <div className="empty">هنوز محصولی ثبت نشده است.</div>}
+        {visibleProducts.length === 0 && <div className="empty">{showArchived ? 'محصولی ثبت نشده است.' : 'محصول فعالی وجود ندارد.'}</div>}
         <datalist id="unitList">
           {UNITS.map(u => <option key={u} value={u} />)}
         </datalist>
@@ -283,15 +309,15 @@ export default function Inventory() {
             <label>محصول</label>
             <select value={wastePid} onChange={e2 => setWastePid(e2.target.value)}>
               <option value="">— انتخاب —</option>
-              {products.map(p => (
-                <option key={p.id} value={p.id}>{p.name} ({p.stock} {p.unit})</option>
+              {activeProducts.map(p => (
+                <option key={p.id} value={p.id}>{p.name} ({faQty(p.stock)} {p.unit})</option>
               ))}
             </select>
           </div>
           <div className="row" style={{ gap: 10 }}>
             <div className="field">
               <label>تعداد ضایع‌شده</label>
-              <input type="number" min="1" value={wasteQty} onChange={e2 => setWasteQty(e2.target.value)} />
+              <input type="number" inputMode="decimal" min="0.001" step="0.001" value={wasteQty} onChange={e2 => setWasteQty(e2.target.value)} />
             </div>
             <div className="field">
               <label>تاریخ</label>
@@ -325,18 +351,19 @@ export default function Inventory() {
               <table className="data">
                 <thead><tr><th>کالا</th><th>موجودی سیستم</th><th>شمارش واقعی</th><th>اختلاف</th></tr></thead>
                 <tbody>
-                  {products.map(p => {
+                  {activeProducts.map(p => {
                     const v = countRows[p.id];
-                    const diff = v === '' || v === undefined ? null : (Math.max(0, Number(normalizeDigits(v)) || 0) - p.stock);
+                    const diff = v === '' || v === undefined ? null
+                      : Math.round((Math.max(0, toNumber(v)) - p.stock) * 1000) / 1000;
                     return (
                       <tr key={p.id}>
                         <td>{p.name} <span className="note">({p.unit})</span></td>
-                        <td className="amount">{faNumNoSep(p.stock)}</td>
-                        <td><input type="number" min="0" placeholder="—" value={v ?? ''}
+                        <td className="amount">{faQty(p.stock)}</td>
+                        <td><input type="number" inputMode="decimal" min="0" step="0.001" placeholder="—" value={v ?? ''}
                           style={{ width: 90, padding: '5px 8px' }}
                           onChange={e2 => setCountRows(prev2 => ({ ...prev2, [p.id]: e2.target.value }))} /></td>
                         <td className="amount" style={{ color: diff === null || diff === 0 ? 'var(--muted)' : diff < 0 ? 'var(--red)' : 'var(--green)' }}>
-                          {diff === null || diff === 0 ? '—' : (diff > 0 ? '+' : '') + faNumNoSep(diff)}
+                          {diff === null || diff === 0 ? '—' : (diff > 0 ? '+' : '') + faQty(diff)}
                         </td>
                       </tr>
                     );

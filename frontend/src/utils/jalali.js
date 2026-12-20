@@ -84,6 +84,18 @@ export const faNum = n => toFa(Number(n).toLocaleString('en-US').replace(/,/g, '
 export const faNumNoSep = n => toFa(n);
 export const money = n => faNum(n) + ' تومان';
 
+// تبدیل ورودی کاربر (ارقام فارسی، ممیز فارسی/عربی) به عدد اعشاری
+export const toNumber = s => {
+  const raw = normalizeDigits(String(s ?? '')).replace(/[٫]/g, '.').replace(/[^\d.\-]/g, '');
+  const n = parseFloat(raw);
+  return Number.isFinite(n) ? n : 0;
+};
+// نمایش تعداد (اعشاری مجاز، حداکثر ۳ رقم اعشار)
+export const faQty = n => {
+  const x = Math.round(Number(n || 0) * 1000) / 1000;
+  return toFa(x.toLocaleString('en-US', { maximumFractionDigits: 3 }).replace('.', '٫'));
+};
+
 export function formatJDate(str) {
   if (!str) return '—';
   const [jy, jm, jd] = str.split('-').map(Number);

@@ -41,6 +41,15 @@ def get_product(pid):
         return None
 
 
+def qty_value(value, default=0):
+    """تبدیل مقدار عددی (اعشاری مجاز) — گرد شده تا ۳ رقم اعشار"""
+    try:
+        v = float(str(value).replace('٫', '.').replace(',', ''))
+    except (TypeError, ValueError):
+        v = default
+    return round(v, 3)
+
+
 # ================= Products =================
 
 def product_from_request(d):
@@ -48,11 +57,12 @@ def product_from_request(d):
         'name': str(d.get('name', '')).strip(),
         'buy_price': int(d.get('buyPrice') or 0),
         'sell_price': int(d.get('sellPrice') or 0),
-        'stock': int(d.get('stock') or 0),
+        'stock': qty_value(d.get('stock') or 0),
         'unit': str(d.get('unit') or 'عدد').strip() or 'عدد',
         'min_stock': int(d.get('minStock') or 0),
         'expiry': str(d.get('expiry') or ''),
         'barcode': str(d.get('barcode') or '').strip(),
+        'active': bool(d.get('active', True)),
     }
 
 
@@ -90,12 +100,13 @@ def product_detail(request, pid):
         return err('محصول یافت نشد', 404)
 
     if request.method == 'DELETE':
-        if request.GET.get('confirm') != 'yes':
-            return err('برای حذف محصول، تأیید صریح لازم است (?confirm=yes)', 409)
+        # حذف فیزیکی ممنوع — محصول فقط آرشیو (غیرفعال) می‌شود تا سابقه فروش حفظ شود
         before = p.to_dict()
-        p.delete()
-        audit('delete', 'product', pid, f'حذف {before["name"]}', before=before)
-        return ok(True)
+        if p.active:
+            p.active = False
+            p.save()
+            audit('update', 'product', pid, f'آرشیو {p.name}', before=before, after=p.to_dict())
+        return ok(p.to_dict())
 
     d = body(request)
     before = p.to_dict()
@@ -137,14 +148,18 @@ def make_sale(d):
         p = get_product(it.get('productId'))
         if not p:
             return None, 'محصول حذف شده است'
-        qty = int(it.get('qty') or 1)
-        if qty < 1:
+        if not p.active:
+            return None, f'«{p.name}» آرشیو شده و قابل فروش نیست'
+        qty = qty_value(it.get('qty') or 1)
+        if qty <= 0:
             return None, 'تعداد نامعتبر است'
-        if p.stock < qty:
+        if p.stock + 1e-9 < qty:
             return None, f'موجودی {p.name} کافی نیست'
         lines.append((p, qty))
         total += p.sell_price * qty
         cost += p.buy_price * qty
+    total = int(round(total))
+    cost = int(round(cost))
     if not d.get('confirmDup'):
         dup = _looks_duplicate(d, total, 'income')
         if dup:
@@ -161,7 +176,7 @@ def make_sale(d):
         account=_account(d), party=_party(d),
     )
     for p, qty in lines:
-        p.stock -= qty
+        p.stock = round(p.stock - qty, 3)
         p.save()
         TransactionItem.objects.create(
             transaction=t, product=p, name=p.name, qty=qty,
@@ -220,8 +235,9 @@ def _looks_duplicate(d, amount, tx_type):
     for x in dup:
         same_items = True
         if tx_type == 'income':
-            req = {i.get('productId'): i.get('qty') for i in (d.get('items') or [])}
-            cur = {str(i.product_id): i.qty for i in x.items.all()}
+            req = {str(i.get('productId')): qty_value(i.get('qty') or 1)
+                   for i in (d.get('items') or [])}
+            cur = {str(i.product_id): round(float(i.qty), 3) for i in x.items.all()}
             same_items = (req == cur)
         if same_items:
             return x
@@ -244,7 +260,7 @@ def transaction_detail(request, tid):
     if t.type == 'income':
         for item in t.items.all():
             if item.product:
-                item.product.stock += item.qty
+                item.product.stock = round(item.product.stock + item.qty, 3)
                 item.product.save()
     t.delete()
     audit('delete', 'transaction', tid,
@@ -252,23 +268,6 @@ def transaction_detail(request, tid):
           + (' — موجودی به انبار برگشت' if before['type'] == 'income' else ''),
           before=before)
     return ok(True)
-
-
-@require_http_methods(['POST'])
-@csrf_exempt
-def transactions_clear(request):
-    """پاک کردن همه تراکنش‌ها — با تأیید صریح (محافظت از داده مالی)."""
-    if request.GET.get('confirm') != 'yes':
-        return err('برای پاک‌کردن همه تراکنش‌ها، تأیید صریح لازم است (?confirm=yes)', 409)
-    count = Transaction.objects.count()
-    if count == 0:
-        return ok(0)
-    # پشتیبان اضطراری قبل از پاک‌کردن — جلوگیری از از دست رفتن اطلاعات
-    from .views_system import create_backup
-    safety = create_backup('pre-clear')
-    Transaction.objects.all().delete()
-    audit('delete', 'transaction', '', f'پاک‌کردن {count} تراکنش (پشتیبان: {safety})')
-    return ok(count)
 
 
 # ================= Stats =================
@@ -281,8 +280,8 @@ def stats(request):
     expense = sum(t.amount for t in txs if t.type == 'expense')
     profit = sum(t.profit for t in txs if t.type == 'income')
 
-    products = Product.objects.all()
-    inventory_value = sum(p.buy_price * p.stock for p in products)
+    products = Product.objects.filter(active=True)
+    inventory_value = int(round(sum(p.buy_price * p.stock for p in products)))
 
     return ok({
         'balance': income - expense,

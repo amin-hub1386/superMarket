@@ -129,10 +129,21 @@ export default function Employees() {
                   <td className="amount">{money(x.monthlySalary)}</td>
                   <td className="amount ex">{money(x.totalPaid)}</td>
                   <td><span className={'badge ' + (x.active ? 'in' : 'ex')}>{x.active ? 'فعال' : 'غیرفعال'}</span></td>
-                  <td><button className="del" title="حذف" onClick={() => {
-                    if (!confirm(`«${x.name}» حذف شود؟`)) return;
-                    api.deleteEmployee(x.id).then(refresh).then(() => toast('🗑 حذف شد')).catch(e2 => toast(e2.message));
-                  }}>✕</button></td>
+                  <td>
+                    <button className={x.active ? 'del' : 'csv-btn'}
+                      style={x.active ? undefined : { padding: '3px 8px', fontSize: 11 }}
+                      title={x.active ? 'غیرفعال‌سازی' : 'فعال‌سازی'}
+                      onClick={async () => {
+                        if (x.active && !confirm(`«${x.name}» غیرفعال شود؟ سابقه حقوق حفظ می‌شود.`)) return;
+                        try {
+                          await api.updateEmployee(x.id, { active: !x.active });
+                          await refresh();
+                          toast(x.active ? 'کارمند غیرفعال شد' : '✅ کارمند فعال شد');
+                        } catch (e2) { toast(e2.message); }
+                      }}>
+                      {x.active ? '🚫' : 'بازگردانی'}
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -18,8 +18,8 @@ def _integrity_errors_fast():
             if not t.party_id:
                 errors.append(f'تراکنش درآمد {t.id.hex[:8]} بدون قلم و طرف حساب — احتمالاً ثبت ناقص')
             continue
-        amount = sum(i.sell_price * i.qty for i in items)
-        cost = sum(i.buy_price * i.qty for i in items)
+        amount = int(round(sum(i.sell_price * i.qty for i in items)))
+        cost = int(round(sum(i.buy_price * i.qty for i in items)))
         if t.amount != amount or t.cost != cost or t.profit != t.amount - t.cost:
             errors.append(f'فروش {t.id.hex[:8]} ({t.date}): مبلغ/هزینه/سود با اقلام آن هم‌خوانی ندارد')
     neg = [p.name for p in Product.objects.filter(stock__lt=0)]
@@ -58,8 +58,8 @@ def integrity_check(request):
                 f'نه قلم کالایی دارد و نه طرف حسابی — ممکن است ثبت ناقص باشد')
             bad_sales += 1
             continue
-        amount = sum(i.sell_price * i.qty for i in items)
-        cost = sum(i.buy_price * i.qty for i in items)
+        amount = int(round(sum(i.sell_price * i.qty for i in items)))
+        cost = int(round(sum(i.buy_price * i.qty for i in items)))
         if t.amount != amount:
             errors.append(f'فروش {t.id.hex[:8]} ({t.date}): مبلغ {t.amount:,} با اقلام ({amount:,}) هم‌خوانی ندارد')
             bad_sales += 1
@@ -123,8 +123,8 @@ def integrity_check(request):
         'balance': income - expense,
         'cashBalance': sum(a.balance() for a in Account.objects.filter(type='cash')),
         'bankBalance': sum(a.balance() for a in Account.objects.filter(type='bank')),
-        'products': Product.objects.count(),
-        'inventoryValue': sum(p.buy_price * p.stock for p in Product.objects.all()),
+        'products': Product.objects.filter(active=True).count(),
+        'inventoryValue': int(round(sum(p.buy_price * p.stock for p in Product.objects.filter(active=True)))),
         'badSales': bad_sales,
     }
 
